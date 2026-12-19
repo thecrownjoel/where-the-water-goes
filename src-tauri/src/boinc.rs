@@ -132,11 +132,11 @@ pub fn parse_simple_gui_info(xml: &str) -> Result<Vec<Project>, String> {
     for r in root.descendants().filter(|n| n.has_tag_name("result")) {
         let url = child_text(r, "project_url").unwrap_or("");
         let Some(p) = projects.iter_mut().find(|p| p.master_url == url) else { continue };
-        // A result with an <active_task> whose scheduler_state is 2 is executing now.
-        let running = r
-            .children()
-            .find(|c| c.has_tag_name("active_task"))
-            .is_some_and(|a| child_text(a, "scheduler_state") == Some("2"));
+        // Scheduled (scheduler_state 2) and executing (active_task_state 1, or absent for compatibility).
+        let running = r.children().find(|c| c.has_tag_name("active_task")).is_some_and(|a| {
+            child_text(a, "scheduler_state") == Some("2")
+                && (!has_child(a, "active_task_state") || child_text(a, "active_task_state") == Some("1"))
+        });
         // ready_to_report / state>=3 means computation finished; don't count it as queued.
         let done = has_child(r, "ready_to_report") || child_text(r, "state").and_then(|s| s.parse::<u32>().ok()).is_some_and(|s| s >= 3);
         if running {
@@ -238,6 +238,17 @@ mod tests {
         assert_eq!((p[0].tasks_running, p[0].tasks_queued), (1, 1));
         assert_eq!(p[1].name, "Rosetta & Friends");
         assert!(p[1].suspended);
+    }
+
+    #[test]
+    fn scheduled_task_respects_active_task_state() {
+        let suspended = GUI_INFO.replace("<active_task_state>1</active_task_state>", "<active_task_state>9</active_task_state>");
+        let p = parse_simple_gui_info(&suspended).unwrap();
+        assert_eq!((p[0].tasks_running, p[0].tasks_queued), (0, 2));
+
+        let missing = GUI_INFO.replace("<active_task_state>1</active_task_state>", "");
+        let p = parse_simple_gui_info(&missing).unwrap();
+        assert_eq!((p[0].tasks_running, p[0].tasks_queued), (1, 1));
     }
 
     #[test]
